@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cartoonizer – Safe Mode (v7)</title>
+  <style>
+    :root { --bg:#0f172a; --card:#111827; --muted:#94a3b8; --text:#e5e7eb; --accent:#22d3ee; }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Ubuntu,Arial,sans-serif;background:linear-gradient(180deg,#0b1020,#0f172a 30%);color:var(--text);min-height:100vh}
+    header{padding:28px 20px 4px;text-align:center}
+    h1{margin:0;font-size:clamp(22px,3vw,30px)}
+    p{color:var(--muted);margin:.3rem 0}
+    .container{max-width:1100px;margin:0 auto;padding:16px}
+    .grid{display:grid;gap:16px;grid-template-columns:1fr}
+    @media(min-width:980px){.grid{grid-template-columns:1.2fr .8fr}}
+    .card{background:radial-gradient(1200px 400px at -10% -10%,rgba(34,211,238,.08),transparent 40%),linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:16px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    button{background:linear-gradient(180deg,#06b6d4,#0891b2);border:none;color:white;padding:10px 14px;border-radius:12px;font-weight:600;cursor:pointer}
+    button.secondary{background:#1f2937}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    label.small{font-size:12px;color:var(--muted)}
+    canvas{width:100%;height:auto;background:#0b1020;border-radius:12px;border:1px solid rgba(255,255,255,.08)}
+    input[type=file]{display:block;width:100%;max-width:520px;padding:10px;border-radius:12px;background:#0b1020;color:var(--text);border:1px solid rgba(255,255,255,.15)}
+    #thumb{max-width:200px;max-height:200px;border-radius:12px;border:1px solid rgba(255,255,255,.15);display:none}
+    #log{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space:pre-wrap; background:#0b1020; border:1px solid rgba(255,255,255,.1); border-radius:12px; padding:10px; max-height:160px; overflow:auto; font-size:12px; color:#a7f3d0}
+    .warn{color:#fca5a5}
+    .hint{font-size:12px;color:#34d399}
+    .kv{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}
+    .slider{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin:8px 0}
+    .toggle{display:flex;align-items:center;gap:8px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Cartoonizer – Safe Mode</h1>
+    <p>Camera or gallery → auto-downsize → cartoonize. <strong>Safe Mode</strong> keeps memory low for iPhone.</p>
+  </header>
+
+  <div class="container">
+    <div class="grid">
+      <div class="card">
+        <div class="row">
+          <input id="file" type="file" accept="image/*,image/jpeg,image/png,image/webp" capture="environment" />
+          <button id="cameraBtn">📷 Take Photo</button>
+          <button id="galleryBtn" class="secondary">🖼️ Choose from Gallery</button>
+          <img id="thumb" alt="preview"/>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="toggle"><input type="checkbox" id="safeMode" checked/> Safe Mode (max 512px, lighter effect)</label>
+        </div>
+        <p class="hint">Tip for iPhone HEIC: Settings → Camera → Formats → <b>Most Compatible</b> (or take a screenshot and use that).</p>
+        <div class="row" style="margin-top:10px">
+          <button id="cartoonBtn" disabled>🎨 Cartoonize</button>
+          <button id="downloadBtn" class="secondary" disabled>⬇️ Download PNG</button>
+          <span id="status" class="hint">OpenCV loading…</span>
+        </div>
+        <p id="err" class="warn"></p>
+        <div id="log" style="display:none"></div>
+
+        <div class="row" style="margin-top:10px">
+          <div class="card" style="flex:1">
+            <label class="small">Original (auto-resized)</label>
+            <canvas id="srcCanvas"></canvas>
+          </div>
+          <div class="card" style="flex:1">
+            <label class="small">Cartoon</label>
+            <canvas id="outCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:4px 0 8px">Tuning</h3>
+        <div class="slider kv">
+          <label>Color clusters</label>
+          <input id="kColors" type="range" min="4" max="10" step="1" value="6"/>
+          <span id="kColorsVal">6</span>
+        </div>
+        <div class="slider kv">
+          <label>Smoothing passes</label>
+          <input id="bilatPasses" type="range" min="1" max="3" step="1" value="1"/>
+          <span id="bilatPassesVal">1</span>
+        </div>
+        <div class="slider kv">
+          <label>Edge lower</label>
+          <input id="edgeLow" type="range" min="10" max="200" step="5" value="60"/>
+          <span id="edgeLowVal">60</span>
+        </div>
+        <div class="slider kv">
+          <label>Edge upper</label>
+          <input id="edgeHigh" type="range" min="50" max="300" step="5" value="140"/>
+          <span id="edgeHighVal">140</span>
+        </div>
+        <div class="slider kv">
+          <label>Line thickness</label>
+          <input id="edgeDilate" type="range" min="0" max="2" step="1" value="1"/>
+          <span id="edgeDilateVal">1</span>
+        </div>
+        <p class="hint">If processing fails, toggle Safe Mode on and try again.</p>
+      </div>
+    </div>
+  </div>
+
+  <script async src="https://docs.opencv.org/4.x/opencv.js" onload="onCvReady()" onerror="cvLoadError()"></script>
+
+  <script>
+    const fileInput = document.getElementById('file');
+    const cameraBtn = document.getElementById('cameraBtn');
+    const galleryBtn = document.getElementById('galleryBtn');
+    const srcCanvas = document.getElementById('srcCanvas');
+    const outCanvas = document.getElementById('outCanvas');
+    const cartoonBtn = document.getElementById('cartoonBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const statusEl = document.getElementById('status');
+    const errEl = document.getElementById('err');
+    const thumb = document.getElementById('thumb');
+    const logEl = document.getElementById('log');
+    const safeMode = document.getElementById('safeMode');
+
+    const kColors = document.getElementById('kColors');
+    const bilatPasses = document.getElementById('bilatPasses');
+    const edgeLow = document.getElementById('edgeLow');
+    const edgeHigh = document.getElementById('edgeHigh');
+    const edgeDilate = document.getElementById('edgeDilate');
+
+    const kColorsVal = document.getElementById('kColorsVal');
+    const bilatPassesVal = document.getElementById('bilatPassesVal');
+    const edgeLowVal = document.getElementById('edgeLowVal');
+    const edgeHighVal = document.getElementById('edgeHighVal');
+    const edgeDilateVal = document.getElementById('edgeDilateVal');
+
+    [kColors,bilatPasses,edgeLow,edgeHigh,edgeDilate].forEach(inp=>{
+      inp.addEventListener('input',()=>{
+        kColorsVal.textContent = kColors.value;
+        bilatPassesVal.textContent = bilatPasses.value;
+        edgeLowVal.textContent = edgeLow.value;
+        edgeHighVal.textContent = edgeHigh.value;
+        edgeDilateVal.textContent = edgeDilate.value;
+      })
+    })
+
+    function cvLoadError(){ statusEl.textContent = '⚠️ Could not load OpenCV.js. Check internet.'; }
+    function onCvReady(){ statusEl.textContent = 'OpenCV ready. Load a photo.'; }
+
+    function showError(msg){ errEl.textContent = msg; }
+    function clearError(){ errEl.textContent = ''; }
+    function log(msg){ logEl.style.display = 'block'; logEl.textContent += msg + '\\n'; }
+
+    cameraBtn.addEventListener('click', ()=>{
+      fileInput.setAttribute('capture', 'environment'); fileInput.click();
+    });
+    galleryBtn.addEventListener('click', ()=>{
+      fileInput.removeAttribute('capture'); fileInput.click();
+    });
+
+    function drawToSrcCanvas(bitmap){
+      const w0 = bitmap.width || bitmap.naturalWidth;
+      const h0 = bitmap.height || bitmap.naturalHeight;
+      const cap = safeMode.checked ? 512 : 640; // Safe Mode smaller cap
+      const scale = Math.min(1, cap / Math.max(w0, h0));
+      const w = Math.round(w0 * scale);
+      const h = Math.round(h0 * scale);
+      srcCanvas.width = w; srcCanvas.height = h;
+      const ctx = srcCanvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      outCanvas.width = w; outCanvas.height = h;
+    }
+
+    async function decodeStrategies(file){
+      if ('createImageBitmap' in window){
+        try{ const b = await createImageBitmap(file); log('Decoded: createImageBitmap'); return b; }catch(e){ log('createImageBitmap failed: ' + e); }
+      }
+      try{
+        const dataUrl = await new Promise((resolve,reject)=>{
+          const fr = new FileReader();
+          fr.onload = ()=> resolve(fr.result);
+          fr.onerror = reject;
+          fr.readAsDataURL(file);
+        });
+        const img = await new Promise((resolve,reject)=>{
+          const i = new Image();
+          i.onload = ()=> resolve(i);
+          i.onerror = reject;
+          i.src = dataUrl;
+        });
+        log('Decoded: FileReader+Image'); return img;
+      }catch(e){ log('FileReader+Image failed: ' + e); }
+      try{
+        const img2 = await new Promise((resolve,reject)=>{
+          const i2 = new Image();
+          i2.onload = ()=> resolve(i2);
+          i2.onerror = reject;
+          i2.src = URL.createObjectURL(file);
+        });
+        log('Decoded: ObjectURL+Image'); return img2;
+      }catch(e){ log('ObjectURL+Image failed: ' + e); }
+      throw new Error('All decode strategies failed.');
+    }
+
+    async function loadBlob(file){
+      clearError(); logEl.textContent='';
+      if (!file){ showError('No file selected.'); return; }
+      log('Selected: ' + (file.name || '(no name)') + ' | type=' + (file.type || '(none)') + ' | size=' + file.size + ' bytes');
+
+      const type = (file.type || '').toLowerCase();
+      const name = (file.name || '');
+      if (type.includes('heic') || type.includes('heif') || /\\.heic|\\.heif$/i.test(name)){
+        showError('This looks like HEIC/HEIF. iPhone tip: Settings → Camera → Formats → Most Compatible, or use a screenshot.');
+      }
+
+      try{
+        const bitmap = await decodeStrategies(file);
+        drawToSrcCanvas(bitmap);
+        try{ if (bitmap.close) bitmap.close(); }catch(e){}
+        thumb.src = srcCanvas.toDataURL('image/jpeg');
+        thumb.style.display = 'block';
+        cartoonBtn.disabled = false;
+        statusEl.textContent = 'Ready.';
+      }catch(e){
+        console.error(e);
+        showError('Could not decode image. Try a smaller JPEG/PNG/WEBP.');
+      }
+    }
+
+    fileInput.addEventListener('change', ()=>{
+      const f = fileInput.files?.[0]; loadBlob(f);
+    });
+
+    downloadBtn.addEventListener('click', ()=>{
+      const url = outCanvas.toDataURL('image/png');
+      const a = document.createElement('a'); a.href = url; a.download = 'cartoon.png'; a.click();
+    });
+
+    cartoonBtn.addEventListener('click', ()=> cartoonize());
+
+    function cartoonize(){
+      if (typeof cv === 'undefined'){ alert('OpenCV not loaded yet. Check internet.'); return; }
+      statusEl.textContent = 'Processing…';
+      let mats = [];
+      function safeDel(m){ try{m.delete()}catch(e){} }
+
+      try{
+        let img = cv.imread(srcCanvas);
+
+        // Ensure cap in Mat
+        const cap = safeMode.checked ? 512 : 640;
+        if (img.rows > cap || img.cols > cap){
+          const scale = Math.min(cap / img.rows, cap / img.cols);
+          const dsize = new cv.Size(Math.round(img.cols*scale), Math.round(img.rows*scale));
+          let tmp = new cv.Mat();
+          cv.resize(img, tmp, dsize, 0,0, cv.INTER_AREA);
+          safeDel(img); img = tmp;
+        }
+
+        // Smoothing passes (lighter in safe mode)
+        const passes = safeMode.checked ? Math.min(1, parseInt(bilatPasses.value)) : parseInt(bilatPasses.value);
+        for (let i=0;i<passes;i++){
+          const tmp = new cv.Mat();
+          cv.bilateralFilter(img, tmp, 7, 60, 60, cv.BORDER_DEFAULT);
+          safeDel(img); img = tmp;
+        }
+
+        // K-means clusters
+        const K = safeMode.checked ? Math.min(6, parseInt(kColors.value)) : parseInt(kColors.value);
+
+        const Z = img.reshape(1, img.rows*img.cols); mats.push(Z);
+        const Zf = new cv.Mat(); Z.convertTo(Zf, cv.CV_32F); mats.push(Zf);
+        const labels = new cv.Mat(); mats.push(labels);
+        const centers = new cv.Mat(); mats.push(centers);
+        const criteria = new cv.TermCriteria(cv.TermCriteria_EPS + cv.TermCriteria_MAX_ITER, 10, 1.0);
+        cv.kmeans(Zf, K, labels, criteria, 1, cv.KMEANS_PP_CENTERS, centers);
+
+        const centers_u8 = new cv.Mat(); centers.convertTo(centers_u8, cv.CV_8U); mats.push(centers_u8);
+        const centersData = centers_u8.data;
+        const labelData = labels.data32S;
+        const outData = new Uint8Array(Z.rows * 3);
+        for(let i=0;i<labelData.length;i++){
+          const ci = labelData[i]*3; const di = i*3;
+          outData[di]   = centersData[ci];
+          outData[di+1] = centersData[ci+1];
+          outData[di+2] = centersData[ci+2];
+        }
+        const quant = cv.matFromArray(Z.rows, 1, cv.CV_8UC3, outData); mats.push(quant);
+        let colorized = quant.reshape(3, img.rows); mats.push(colorized);
+
+        // Edges (lighter in safe mode)
+        let gray = new cv.Mat(); cv.cvtColor(img, gray, cv.COLOR_RGBA2GRAY, 0); mats.push(gray);
+        let blur = new cv.Mat(); cv.medianBlur(gray, blur, 5); mats.push(blur);
+        let edges = new cv.Mat();
+        const low = parseInt(edgeLow.value);
+        const high = parseInt(edgeHigh.value);
+        cv.Canny(blur, edges, low, high); mats.push(edges);
+        const dil = safeMode.checked ? Math.min(1, parseInt(edgeDilate.value)) : parseInt(edgeDilate.value);
+        if(dil > 0){
+          const ksize = new cv.Mat.ones(1 + 2*dil, 1 + 2*dil, cv.CV_8U); mats.push(ksize);
+          cv.dilate(edges, edges, ksize);
+        }
+        let edgesInv = new cv.Mat(); cv.bitwise_not(edges, edgesInv); mats.push(edgesInv);
+        let edgesInv3 = new cv.Mat(); cv.cvtColor(edgesInv, edgesInv3, cv.COLOR_GRAY2RGBA, 0); mats.push(edgesInv3);
+
+        let cartoon = new cv.Mat(); cv.bitwise_and(colorized, edgesInv3, cartoon); mats.push(cartoon);
+
+        cv.imshow(outCanvas, cartoon);
+        statusEl.textContent = 'Done.';
+        downloadBtn.disabled = false;
+
+        // Cleanup
+        mats.forEach(safeDel); safeDel(img);
+      }catch(err){
+        console.error(err);
+        statusEl.textContent = 'Error – try Safe Mode ON, or smaller image.';
+        alert('Processing error. Turn on Safe Mode, or try a smaller image.');
+      }
+    }
+  </script>
+</body>
+</html>
